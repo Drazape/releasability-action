@@ -1,0 +1,103 @@
+name: Release Eligibility
+
+# Reusable workflow. Call it from a workflow in the repository that owns the
+# production branch, for example on pull requests targeting that branch.
+on:
+  workflow_call:
+    inputs:
+      production-branch:
+        description: >-
+          Branch that represents production. Commits are compared from this
+          branch (exclusive) to the current commit (inclusive).
+        required: false
+        type: string
+        default: production
+      commit-types:
+        description: >-
+          Pipe-separated conventional commit types that make a release
+          significant.
+        required: false
+        type: string
+        default: feat|fix|perf
+    outputs:
+      significant:
+        description: >-
+          "true" when the commit range contains at least one commit of a
+          configured type, otherwise "false".
+        value: ${{ jobs.check-eligibility.outputs.significant }}
+
+permissions:
+  contents: read
+
+jobs:
+  check-eligibility:
+    name: Check Eligibility
+    runs-on: ubuntu-latest
+    outputs:
+      significant: ${{ steps.eligibility.outputs.significant }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+        with:
+          # The production branch must be available for the range comparison.
+          fetch-depth: 0
+
+      - name: Look for significant commits
+        id: eligibility
+        env:
+          PRODUCTION_BRANCH: ${{ inputs.production-branch }}
+          COMMIT_TYPES: ${{ inputs.commit-types }}
+        run: |
+          set -euo pipefail
+
+          base_ref="origin/${PRODUCTION_BRANCH}"
+
+          # actions/checkout with fetch-depth: 0 normally fetches every branch,
+          # but fetch the production branch explicitly so this also works when
+          # the checkout only contains the pull request merge commit.
+          if ! git rev-parse --verify --quiet "${base_ref}^{commit}" >/dev/null; then
+            git fetch --no-tags origin \
+              "+refs/heads/${PRODUCTION_BRANCH}:refs/remotes/origin/${PRODUCTION_BRANCH}" \
+              >/dev/null 2>&1 || true
+          fi
+
+          if git rev-parse --verify --quiet "${base_ref}^{commit}" >/dev/null; then
+            range="${base_ref}..HEAD"
+            echo "Comparing ${range}"
+          else
+            # No production branch yet: everything reachable from HEAD is
+            # unreleased, so check the whole history.
+            range="HEAD"
+            echo "::notice::Branch '${PRODUCTION_BRANCH}' was not found; checking the entire history."
+          fi
+
+          if ! subjects="$(git log "${range}" --format='%s' 2>/dev/null)"; then
+            echo "::warning::Could not read the commit range; treating it as not significant."
+            echo "significant=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          pattern="^(${COMMIT_TYPES})(\([^)]*\))?!?:"
+
+          if printf '%s\n' "${subjects}" | grep -Eq "${pattern}"; then
+            echo "significant=true" >> "${GITHUB_OUTPUT}"
+            echo "Significant commits found:"
+            printf '%s\n' "${subjects}" | grep -E "${pattern}" | sed 's/^/  /'
+          else
+            echo "significant=false" >> "${GITHUB_OUTPUT}"
+            echo "No significant commits found."
+          fi
+
+  releasable:
+    name: Releasable
+    needs: check-eligibility
+    # Deliberately a job-level condition. GitHub treats a skipped job as a
+    # successful required status check, so production stays green when there
+    # is nothing significant to release. This job never fails: it either runs
+    # and passes, or it is skipped.
+    if: needs.check-eligibility.outputs.significant == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirm release eligibility
+        run: |
+          echo "The commit range contains at least one feat, fix, or perf commit."
