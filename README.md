@@ -64,6 +64,7 @@ on:
 
 jobs:
   release-eligibility:
+    name: Release Eligibility
     permissions:
       contents: read
     uses: Drazape/releasability-action/.github/workflows/release-eligibility.yaml@main
@@ -134,6 +135,7 @@ Example with overrides:
 ```yaml
 jobs:
   release-eligibility:
+    name: Release Eligibility
     uses: Drazape/releasability-action/.github/workflows/release-eligibility.yaml@main
     with:
       production-branch: prod
@@ -151,16 +153,19 @@ The output is available on the calling job, so a deployment job can consume it:
 ```yaml
 jobs:
   release-eligibility:
+    name: Release Eligibility
     permissions:
       contents: read
     uses: Drazape/releasability-action/.github/workflows/release-eligibility.yaml@main
 
   deploy:
+    name: Deploy
     needs: release-eligibility
     if: needs.release-eligibility.outputs.significant == 'true'
     runs-on: ubuntu-latest
     steps:
-      - run: echo "Deploying a significant release"
+      - name: Deploy release
+        run: echo "Deploying a significant release"
 ```
 
 Because `deploy` depends on the reusable workflow job, a failed **From Trunk**
