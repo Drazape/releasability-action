@@ -19,12 +19,6 @@ on:
         required: false
         type: string
         default: feat|fix|perf
-    outputs:
-      significant:
-        description: >-
-          "true" when the commit range contains at least one commit of a
-          configured type, otherwise "false".
-        value: ${{ jobs.check-eligibility.outputs.significant }}
 
 permissions:
   contents: read
@@ -33,8 +27,6 @@ jobs:
   check-eligibility:
     name: Check Eligibility
     runs-on: ubuntu-latest
-    outputs:
-      significant: ${{ steps.eligibility.outputs.significant }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v7
@@ -43,7 +35,6 @@ jobs:
           fetch-depth: 0
 
       - name: Look for significant commits
-        id: eligibility
         env:
           PRODUCTION_BRANCH: ${{ inputs.production-branch }}
           COMMIT_TYPES: ${{ inputs.commit-types }}
@@ -72,20 +63,20 @@ jobs:
           fi
 
           if ! subjects="$(git log "${range}" --format='%s' 2>/dev/null)"; then
-            echo "::warning::Could not read the commit range; treating it as not significant."
-            echo "significant=false" >> "${GITHUB_OUTPUT}"
-            exit 0
+            echo "::error::Could not read the commit range ${range}."
+            exit 1
           fi
 
           pattern="^(${COMMIT_TYPES})(\([^)]*\))?!?:"
 
           if printf '%s\n' "${subjects}" | grep -Eq "${pattern}"; then
-            echo "significant=true" >> "${GITHUB_OUTPUT}"
             echo "Significant commits found:"
             printf '%s\n' "${subjects}" | grep -E "${pattern}" | sed 's/^/  /'
           else
-            echo "significant=false" >> "${GITHUB_OUTPUT}"
-            echo "No significant commits found."
+            echo "::error::No commits matching '${COMMIT_TYPES}' found in ${range}."
+            echo "Commit subjects in ${range}:"
+            printf '%s\n' "${subjects}" | sed 's/^/  /'
+            exit 1
           fi
 
   from-trunk:
@@ -111,22 +102,3 @@ jobs:
 
           echo "::error::Source branch '${SOURCE_BRANCH}' must be '${DEFAULT_BRANCH}' or 'staging'."
           exit 1
-
-  releasable:
-    name: Releasable
-    needs: [check-eligibility, from-trunk]
-    # Deliberately a job-level condition. GitHub treats a skipped job as a
-    # successful required status check, so production stays green when there
-    # is nothing significant to release. This job never fails: it either runs
-    # and passes, or it is skipped. Requiring both jobs above means a
-    # non-significant range or a disallowed source branch skips this job.
-    if: >-
-      needs.check-eligibility.result == 'success' &&
-      needs.from-trunk.result == 'success' &&
-      needs.check-eligibility.outputs.significant == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Confirm release eligibility
-        run: |
-          echo "The commit range contains at least one feat, fix, or perf commit."
-          echo "The pull request originates from the default branch or staging."
